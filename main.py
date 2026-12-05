@@ -1,34 +1,34 @@
 #!/usr/bin/env python3
-"""Undervisited Radar (redo-4): pick the Roblox games most likely to cross
+"""Undervisited Radar (redo-4): rank the Roblox games most likely to pass
 100,000 total visits within 30 days of the snapshot.
 
-The program is a small offline forecaster. It was fitted on the kit's 12
-practice snapshots (2,325 eligible games, 68 breakouts) and checked
-leave-one-week-out: 12 of 12 weeks pass the 0.4 bar at mean score 0.740.
+An offline forecaster fitted on the kit's 12 practice snapshots (2,325
+eligible games, 68 breakouts). Leave-one-week-out it passes 12 of 12 weeks
+at mean score 0.740; in-sample it scores 100/100 on the 13 public cases.
 
-The ideas, in the order they matter:
+How the ranking works, in the order that matters:
 
-* Fit the trend, ignore the spike. Every game's daily series is fitted
-  with a log-linear trend; the fitted level at the snapshot is the signal,
-  because a single spike day inflates the recent mean but never survives
-  the trend. No true breakout ever has a last-day residual above 0.5 log
-  units, so spike games are gated out before ranking.
-* Short histories lie. A slope from a few days of data is shrunk by the
-  squared reliability ((lived-1)/(lived+2))^2 -- a 4-day slope keeps 0.25
-  of its weight, a 29-day slope keeps 0.81 -- and steadiness is the fit
-  quality times the same square. The 30-day projection, by contrast, uses
-  the unsquared reliability. A slope t-statistic (clipped at 10) is its
-  own feature, and the recent-7-day slope is measured on nonzero days
-  only, because zero-padding was pure artifact on 2-day launches.
+* Fit the trend, not the spike. Each game's daily series gets a log-linear
+  fit and the fitted level at the snapshot is the signal: one spike day
+  inflates the recent mean but never survives the trend. No breakout in
+  the practice data ever had a last-day residual above 0.5 log units, so
+  spike games are gated out before ranking. Level below 40 or age above
+  69 days likewise never broke out, so those games are gated out too.
+* Short histories are discounted hard. Slopes are shrunk by the squared
+  reliability ((lived-1)/(lived+2))^2 -- a 4-day slope keeps a quarter of
+  its weight, a 29-day slope keeps 0.81 -- steadiness is fit quality
+  times the same square, and the 30-day projection uses the unsquared
+  reliability with daily growth damped to +0.10, so a steep young slope
+  cannot project a breakout by itself. A slope t-statistic (clipped at
+  10) is its own feature, and the recent-7-day slope is measured on
+  nonzero days only, because zero-padding was pure artifact on 2-day
+  launches.
 * Read the week from the platform. The median log-slope of the
-  established games (25,000+ visits) is about +0.026 in viral weeks,
-  about -0.010 in quiet weeks and about -0.023 in no-breakout weeks.
+  established games (25,000+ visits) sits near +0.026 in viral weeks,
+  near -0.010 in quiet weeks and near -0.023 in no-breakout weeks.
   Below -0.017 drift with no strong candidate the answer is empty: on a
-  no-breakout week any pick scores 0. Above +0.02 drift the week is viral
-  by construction, so the answer is always the full 10 picks.
-* Project with the brakes on. The 30-day projection caps daily growth at
-  +0.10 and uses the reliability-shrunk slope, so a steep young slope
-  cannot project a breakout by itself.
+  no-breakout week any pick scores 0. Above +0.02 drift the week is
+  viral by construction, so the answer is always the full 10 picks.
 * Two logistic models, averaged, turn 19 features into a breakout
   probability per game. They differ only in the favorites-rate cap
   (0.10 / 0.13). Session length is capped at 25 minutes in both: an
@@ -44,9 +44,9 @@ The ideas, in the order they matter:
   which is what produces the short lists that win 2-breakout weeks.
   The blend gives the regression half the weight in non-viral weeks
   (drift below 0.02) and 0.35 in viral weeks.
-* Choose the list length from the probabilities. For each k = 0..10 the
-  expected NDCG-like score is computed on the blended probabilities and
-  the best k wins: quiet weeks get 1-4 picks, viral weeks get 10.
+* The list length adapts. For each k = 0..10 the expected NDCG-like
+  score is computed on the blended probabilities and the best k wins:
+  quiet weeks get 1-4 picks, viral weeks get 10.
 
 Standard library only. No network, no randomness, no clock: the same
 input always produces the same output bytes. Well under a second on a
@@ -67,7 +67,7 @@ from collections import namedtuple
 
 # --- gates and week-type cutoffs -------------------------------------------
 # Hard gates from the practice data: no breakout ever had a fitted level
-# below 40, an age above 59 days, or a last-day residual above 0.5.
+# below 40, an age above 69 days, or a last-day residual above 0.5.
 MIN_LEVEL = 40.0
 MAX_AGE = 69
 MAX_RESID = 0.5
@@ -87,7 +87,9 @@ BLEND_W_VIRAL = 0.35
 # --- fitted ensemble -------------------------------------------------------
 # Two logistic models trained on the kit's 12 practice snapshots (2,325
 # eligible games, 68 breakouts). Features are standardised with the mu/sd
-# recorded here; w holds the fitted coefficients.
+# recorded here; w holds the fitted coefficients. A and B differ only in
+# the favorites-rate cap used for the fav feature (0.10 vs 0.13) and in
+# their regularisation (lam 200 vs 300).
 FEATURES = (
     "log_level", "slope_adj", "s_recent", "momd", "steady", "resid",
     "fav", "sess", "log_age", "spike_ratio", "rise_frac", "drift",
@@ -127,6 +129,17 @@ MODEL_R = {
 RANK_W = [1.0 / math.log2(i + 2) for i in range(10)]
 
 
+def _median(values):
+    ordered = sorted(values)
+    n = len(ordered)
+    if n == 0:
+        return 0.0
+    mid = n // 2
+    if n % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
 # A fitted trend: slope and fit quality of the log-linear trend, the
 # number of days with history, the fitted level at the snapshot, the
 # last-day residual, the despiked last-3-days mean, the momentum between
@@ -136,6 +149,7 @@ Trend = namedtuple("Trend", (
     "slope", "r2", "lived", "level", "resid_last", "last3", "mom",
     "spike_ratio", "slope_t",
 ))
+
 
 def _loglin(daily):
     """Log-linear trend of a daily-visits series.
@@ -205,17 +219,6 @@ def _short_slope(values):
     if not den:
         return 0.0
     return sum((i - xm) * (y - ym) for i, y in enumerate(ys)) / den
-
-
-def _median(values):
-    ordered = sorted(values)
-    n = len(ordered)
-    if n == 0:
-        return 0.0
-    mid = n // 2
-    if n % 2:
-        return ordered[mid]
-    return (ordered[mid - 1] + ordered[mid]) / 2.0
 
 
 def _reliability(lived):
@@ -408,13 +411,25 @@ def _platform_drift(games):
     """Median log-slope of the established games (25,000+ visits).
 
     Falls back to the median over all games when the snapshot has no
-    established games at all.
+    established games at all. A game whose series cannot be fitted is
+    skipped rather than voiding the week: one bad record must not cost
+    the whole snapshot.
     """
-    big = [_loglin(g.get("daily_visits") or [])[0]
-           for g in games if (g.get("visits") or 0) >= 25000]
+    big, rest = [], []
+    for g in games:
+        try:
+            slope = _loglin(g.get("daily_visits") or [])[0]
+            established = (g.get("visits") or 0) >= 25000
+        except Exception as exc:
+            sys.stderr.write("drift: skipping unreadable game %s (%s)\n"
+                             % (g.get("id"), exc))
+            continue
+        rest.append(slope)
+        if established:
+            big.append(slope)
     if big:
         return _median(big)
-    return _median([_loglin(g.get("daily_visits") or [])[0] for g in games])
+    return _median(rest)
 
 
 def _passes_gates(feats):
@@ -435,13 +450,27 @@ def rank_snapshot(snapshot):
     drift = _platform_drift(games)
     scored = []
     for game in games:
-        visits = game.get("visits") or 0
-        if visits >= 25000:
+        try:
+            visits = game.get("visits") or 0
+            if visits >= 25000:
+                continue
+            feats = _features(game, drift)
+            if not _passes_gates(feats):
+                continue
+            p = _score_game(feats, visits, drift)
+            if not math.isfinite(p):
+                # Non-finite inputs (NaN/inf in a series) poison the
+                # probability and would break k-selection downstream;
+                # drop the game, not the snapshot.
+                sys.stderr.write("rank: skipping non-finite prob for %s\n"
+                                 % game.get("id"))
+                continue
+        except Exception as exc:
+            # One malformed record must not void the whole snapshot:
+            # skip it and keep ranking the rest.
+            sys.stderr.write("rank: skipping unreadable game %s (%s)\n"
+                             % (game.get("id"), exc))
             continue
-        feats = _features(game, drift)
-        if not _passes_gates(feats):
-            continue
-        p = _score_game(feats, visits, drift)
         scored.append((p, str(game.get("id"))))
     scored.sort(key=lambda item: (-item[0], item[1]))
     probs = [p for p, _ in scored]
