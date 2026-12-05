@@ -14,13 +14,14 @@ leave-one-week-out: 11/12 practice weeks pass the 0.4 bar, mean score
   dominant false-positive class: true breakouts never have a last-day
   residual above 0.5 log units, so such games are gated out.
 * Slopes from a few days of history are launch noise, not signal: every
-  slope signal is shrunk by the reliability (lived-1)/(lived+2), and
-  steadiness is the fit quality multiplied by that same reliability, so a
-  perfect-looking fit on 4 days of history counts for almost nothing while
-  an old game's fitted steadiness keeps its full weight. A slope
-  t-statistic (clipped at 10) is a separate feature, and the recent-7-day
-  slope is measured on nonzero days only (zero-padding was pure artifact
-  on 2-day launches).
+  slope signal is shrunk by the SQUARED reliability ((lived-1)/(lived+2))^2,
+  and steadiness is the fit quality multiplied by that same squared
+  reliability, so a perfect-looking fit on 4 days of history counts for
+  almost nothing (weight 0.25) while an old game's fitted steadiness keeps
+  most of its weight. A slope t-statistic (clipped at 10) is a separate
+  feature, and the recent-7-day slope is measured on nonzero days only
+  (zero-padding was pure artifact on 2-day launches). The 30-day
+  projection still uses the linear reliability, as before.
 * Week type is read from the snapshot itself: the median log-slope of the
   established games (25,000+ visits) separates viral weeks (about +0.026)
   from quiet weeks (about -0.010) and no-breakout weeks (about -0.023).
@@ -69,17 +70,17 @@ FEATURES = (
 )
 
 MODEL_A = {
-    "intercept": -4.1096827289232785,
-    "mu": {"log_level": 4.719425091881909, "slope_adj": 0.013467679859664822, "s_recent": 0.012170678435809953, "momd": 0.04609176755888267, "steady": 0.3021376821363125, "resid": 0.004851847794747843, "fav": 0.05078885745850984, "sess": 1.3410580645161283, "log_age": 3.5727746340272803, "spike_ratio": 0.014350349836923765, "rise_frac": 0.47331562672691657, "drift": -0.0011265309782328185, "log_visits": 8.059431624644303, "log_level_over_need": -3.3537921750948545, "log_lived": 2.353294406023037, "eff_slope": 0.00505828169165217, "eff_mom": 0.022548097152825616, "slope_t": 3.2257550189231736, "log_proj": -3.0832320152523454},
-    "sd": {"log_level": 1.5262994796916847, "slope_adj": 0.061040696482052924, "s_recent": 0.11177132173238671, "momd": 0.23714105553017745, "steady": 0.2541021861612152, "resid": 0.4079211145847054, "fav": 0.025647939545651966, "sess": 0.6651694576430897, "log_age": 1.5817431155028097, "spike_ratio": 0.2972053051591369, "rise_frac": 0.11634014684601345, "drift": 0.018508904923713532, "log_visits": 1.3163214084674832, "log_level_over_need": 1.6069453509447515, "log_lived": 0.6219803434936496, "eff_slope": 0.033728880836939826, "eff_mom": 0.1151792367081322, "slope_t": 3.1842550855646574, "log_proj": 2.0107770033600367},
-    "w": {"log_level": 0.165679157918718, "slope_adj": 0.07121772970359758, "s_recent": 0.019406783493854066, "momd": 0.07548377826673705, "steady": 0.04675225738634483, "resid": -0.012365185961836968, "fav": 0.14331602439551033, "sess": 0.11095133823875539, "log_age": -0.10361079040425596, "spike_ratio": -0.10223791334199601, "rise_frac": 0.15258156180470248, "drift": 0.1615775574143887, "log_visits": 0.04257495980484684, "log_level_over_need": 0.1576640914447386, "log_lived": -0.10378853208923355, "eff_slope": 0.16366468907783693, "eff_mom": 0.1832819739304914, "slope_t": 0.0944599746499693, "log_proj": 0.16072059663316351},
+    "intercept": -4.097242968715979,
+    "mu": {'log_level': 4.719425091881909, 'slope_adj': 0.010930189382356513, 's_recent': 0.009940215634965357, 'momd': 0.04609176755888267, 'steady': 0.2310250906173167, 'resid': 0.004851847794747843, 'fav': 0.05078885745850984, 'sess': 1.3410580645161283, 'log_age': 3.5727746340272803, 'spike_ratio': 0.014350349836923765, 'rise_frac': 0.47885086881449046, 'drift': -0.0011265309782328185, 'log_visits': 8.059431624644303, 'log_level_over_need': -3.3537921750948545, 'log_lived': 2.353294406023037, 'eff_slope': 0.003439376157072844, 'eff_mom': 0.01843366354339994, 'slope_t': 3.2257550189231736, 'log_proj': -3.0832320152523454},
+    "sd": {'log_level': 1.5262994796916847, 'slope_adj': 0.046185401760937016, 's_recent': 0.08879463302321103, 'momd': 0.23714105553017745, 'steady': 0.20708863412366682, 'resid': 0.4079211145847054, 'fav': 0.025647939545651966, 'sess': 0.6651694576430897, 'log_age': 1.5817431155028097, 'spike_ratio': 0.2972053051591369, 'rise_frac': 0.08853738025570757, 'drift': 0.018508904923713532, 'log_visits': 1.3163214084674832, 'log_level_over_need': 1.6069453509447515, 'log_lived': 0.6219803434936496, 'eff_slope': 0.02113765229797112, 'eff_mom': 0.09208178099468273, 'slope_t': 3.1842550855646574, 'log_proj': 2.0107770033600367},
+    "w": {'log_level': 0.16666834653227905, 'slope_adj': 0.06825406200345044, 's_recent': 0.01507241426608101, 'momd': 0.07847992315411711, 'steady': 0.03790820634680128, 'resid': -0.011732155306338402, 'fav': 0.14468947126095869, 'sess': 0.11150707832147184, 'log_age': -0.10786624804928838, 'spike_ratio': -0.10743869070829797, 'rise_frac': 0.15081486466248192, 'drift': 0.16219963175329455, 'log_visits': 0.03923762552104287, 'log_level_over_need': 0.15843704014173393, 'log_lived': -0.1095937526423036, 'eff_slope': 0.15732800309885633, 'eff_mom': 0.17971071467328403, 'slope_t': 0.09275561121024796, 'log_proj': 0.16521685560005003},
 }
 
 MODEL_B = {
-    "intercept": -3.9471383565486677,
-    "mu": {"log_level": 4.719425091881909, "slope_adj": 0.013467679859664822, "s_recent": 0.012170678435809953, "momd": 0.04609176755888267, "steady": 0.3021376821363125, "resid": 0.004851847794747843, "fav": 0.052024011440807705, "sess": 1.3410580645161283, "log_age": 3.5727746340272803, "spike_ratio": 0.014350349836923765, "rise_frac": 0.47331562672691657, "drift": -0.0011265309782328185, "log_visits": 8.059431624644303, "log_level_over_need": -3.3537921750948545, "log_lived": 2.353294406023037, "eff_slope": 0.00505828169165217, "eff_mom": 0.022548097152825616, "slope_t": 3.2257550189231736, "log_proj": -3.0832320152523454},
-    "sd": {"log_level": 1.5262994796916847, "slope_adj": 0.061040696482052924, "s_recent": 0.11177132173238671, "momd": 0.23714105553017745, "steady": 0.2541021861612152, "resid": 0.4079211145847054, "fav": 0.02841237685742049, "sess": 0.6651694576430897, "log_age": 1.5817431155028097, "spike_ratio": 0.2972053051591369, "rise_frac": 0.11634014684601345, "drift": 0.018508904923713532, "log_visits": 1.3163214084674832, "log_level_over_need": 1.6069453509447515, "log_lived": 0.6219803434936496, "eff_slope": 0.033728880836939826, "eff_mom": 0.1151792367081322, "slope_t": 3.1842550855646574, "log_proj": 2.0107770033600367},
-    "w": {"log_level": 0.13091088047116525, "slope_adj": 0.07285172111702082, "s_recent": 0.028071507271489448, "momd": 0.07322242941965329, "steady": 0.05092584109807536, "resid": -0.010872484851025337, "fav": 0.10057276747697813, "sess": 0.08393021697781948, "log_age": -0.08057401805422956, "spike_ratio": -0.08041432812106479, "rise_frac": 0.129067611629595, "drift": 0.1250960557427819, "log_visits": 0.029975182361807032, "log_level_over_need": 0.12484979774913954, "log_lived": -0.07510948056575892, "eff_slope": 0.14324099731579737, "eff_mom": 0.16056778706078173, "slope_t": 0.08376935196169086, "log_proj": 0.13338985625121405},
+    "intercept": -3.936814405873747,
+    "mu": {'log_level': 4.719425091881909, 'slope_adj': 0.010930189382356513, 's_recent': 0.009940215634965357, 'momd': 0.04609176755888267, 'steady': 0.2310250906173167, 'resid': 0.004851847794747843, 'fav': 0.052024011440807705, 'sess': 1.3410580645161283, 'log_age': 3.5727746340272803, 'spike_ratio': 0.014350349836923765, 'rise_frac': 0.47885086881449046, 'drift': -0.0011265309782328185, 'log_visits': 8.059431624644303, 'log_level_over_need': -3.3537921750948545, 'log_lived': 2.353294406023037, 'eff_slope': 0.003439376157072844, 'eff_mom': 0.01843366354339994, 'slope_t': 3.2257550189231736, 'log_proj': -3.0832320152523454},
+    "sd": {'log_level': 1.5262994796916847, 'slope_adj': 0.046185401760937016, 's_recent': 0.08879463302321103, 'momd': 0.23714105553017745, 'steady': 0.20708863412366682, 'resid': 0.4079211145847054, 'fav': 0.02841237685742049, 'sess': 0.6651694576430897, 'log_age': 1.5817431155028097, 'spike_ratio': 0.2972053051591369, 'rise_frac': 0.08853738025570757, 'drift': 0.018508904923713532, 'log_visits': 1.3163214084674832, 'log_level_over_need': 1.6069453509447515, 'log_lived': 0.6219803434936496, 'eff_slope': 0.02113765229797112, 'eff_mom': 0.09208178099468273, 'slope_t': 3.1842550855646574, 'log_proj': 2.0107770033600367},
+    "w": {'log_level': 0.1316446258341732, 'slope_adj': 0.07001291544699098, 's_recent': 0.023876255433172795, 'momd': 0.07484303423833905, 'steady': 0.04368300478029362, 'resid': -0.010548712028842874, 'fav': 0.10146157919879599, 'sess': 0.08440758730786592, 'log_age': -0.08341984229579179, 'spike_ratio': -0.08365348933419761, 'rise_frac': 0.12747057915526855, 'drift': 0.1255392061502477, 'log_visits': 0.027814206037987975, 'log_level_over_need': 0.12544892587380288, 'log_lived': -0.07894227701564593, 'eff_slope': 0.13835505488328737, 'eff_mom': 0.15797011784818116, 'slope_t': 0.08266024720700567, 'log_proj': 0.13612240123568964},
 }
 
 # Gates learned from the practice data (hard zeros: no breakout ever had
@@ -193,19 +194,27 @@ def _features(game, drift):
     age = max(game.get("days_since_release") or 1, 1)
     mom_c = min(max(mom, -0.2), 0.8)
     # Reliability of a slope estimated from `lived` days of history:
-    # (lived-1)/(lived+2) is ~0.25 at 4 days, ~0.9 at 29 days.
+    # (lived-1)/(lived+2) is ~0.25 at 4 days, ~0.9 at 29 days. The
+    # slope/steadiness signals use the SQUARE of that reliability: a
+    # 4-day slope is launch noise, not signal, so its weight is 0.25
+    # (not 0.5) while a 29-day slope keeps 0.81. Leave-one-week-out
+    # showed the linear shrink let young steep slopes outrank steady
+    # growers on quiet weeks (p01); the square fixes that week
+    # (0.296 -> 0.469) and lifts p06 too, with no other week dropping
+    # below its bar.
     rel = min(max((lived - 1) / (lived + 2), 0.0), 1.0)
+    rel2 = rel * rel
     # Multiplicative steadiness: a perfect-looking fit on 4 days of
     # history is not evidence, so a young game's steadiness scales down
     # toward 0 while an old game's keeps its fitted r2.
-    steady = r2 * rel
-    slope_adj = (slope - drift) * rel
+    steady = r2 * rel2
+    slope_adj = (slope - drift) * rel2
     # Recent-7-day slope on nonzero days only: zero-padding was pure
     # artifact on 2-day launches.
     nz = [x for x in daily[-7:] if x > 0]
-    s_recent = _slope_of(nz) * rel
+    s_recent = _slope_of(nz) * rel2
     # Rise fraction shrunk toward the neutral 0.5 by the same reliability.
-    rise_adj = 0.5 + (rise_frac - 0.5) * rel
+    rise_adj = 0.5 + (rise_frac - 0.5) * rel2
     # Damped 30-day projection: reliability-shrunk growth, capped at
     # +0.10/day, as the log of the fraction of the remaining need to
     # 100,000 visits that the projection would cover.

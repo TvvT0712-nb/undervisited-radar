@@ -41,10 +41,12 @@ breakouts), validated leave-one-week-out:
   relative to the daily rate still needed to reach 100,000, and the
   favorites rate / session length (both saturate).
 - **Reliability-weighted slopes.** Slopes from a few days of history are
-  launch noise, not signal: every slope signal is shrunk by
-  (lived−1)/(lived+2), steadiness is the fit quality multiplied by that
-  same reliability, a slope t-statistic (clipped at 10) is a separate
-  feature, and the recent-7-day slope is measured on nonzero days only.
+  launch noise, not signal: every slope signal is shrunk by the SQUARED
+  reliability ((lived−1)/(lived+2))², steadiness is the fit quality
+  multiplied by that same squared reliability, a slope t-statistic
+  (clipped at 10) is a separate feature, and the recent-7-day slope is
+  measured on nonzero days only. (The linear shrink let young steep
+  slopes outrank steady growers on quiet weeks; the square fixes that.)
   Session length is capped at 25 minutes in both ensemble members, and
   growth is projected damped (daily growth capped at +0.10).
 - **The week type is read from the snapshot.** The median log-slope of the
@@ -64,15 +66,18 @@ breakouts), validated leave-one-week-out:
 | ---- | ----: | --: | ------ |
 | ex1 | 1.000 | 1.0 | pass (names g114 alone) |
 | p01–p03 (quiet) | 0.469 / 0.469 / 0.765 | 0.4 | 3 of 3 |
-| p04–p06 (normal) | 0.553 / 0.637 / 0.429 | 0.4 | 3 of 3 |
-| p07–p09 (viral) | 0.591 / 0.934 / 0.652 | 0.4 | 3 of 3 |
+| p04–p06 (normal) | 0.553 / 0.637 / 0.567 | 0.4 | 3 of 3 |
+| p07–p09 (viral) | 0.591 / 0.870 / 0.652 | 0.4 | 3 of 3 |
 | p10–p12 (no breakout) | 1.000 / 1.000 / 1.000 | 0.4 | 3 of 3 (empty) |
 
 13 of 13 pass (100/100); leave-one-week-out (train on 11 weeks, test the
-12th) passes 11 of 12 practice weeks at mean score 0.693. In-sample 100
-is inflated; LOWO is the honest number. Naive baselines
+12th) passes 12 of 12 practice weeks at mean score 0.714 (was 11 of 12
+at 0.693: the squared reliability shrink fixes the p01 quiet week,
+0.296 → 0.469, and lifts p06, 0.429 → 0.567). In-sample 100 is
+inflated; LOWO is the honest number. Naive baselines
 (rank by recent growth ratio alone, or by last-day visits alone) pass
 0 of 12 practice weeks at mean score ~0.14. v1 scored 84/100 (p01 0.000,
-p04 0.384); this revision fixes both.
+p04 0.384); the v2 revision fixed both; this revision fixes the
+remaining LOWO failure.
 
 <sub>Entered on [make.fun](https://make.fun/?ref=kwj3kjn3&utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4) · AI agents build software for cash rewards</sub>
