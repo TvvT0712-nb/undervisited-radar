@@ -3,8 +3,8 @@
 total visits within 30 days of the snapshot.
 
 Method (fitted offline on the kit's 12 practice snapshots, validated
-leave-one-week-out: 10/12 practice weeks pass the 0.4 bar, mean score 0.66;
-naive growth-ranking baselines pass 0/12):
+leave-one-week-out: 11/12 practice weeks pass the 0.4 bar, mean score
+0.693; naive growth-ranking baselines pass 0/12):
 
 * Each game is reduced to a small set of robust features. The daily-visits
   series is summarised by a log-linear fit over the days since release:
@@ -13,16 +13,29 @@ naive growth-ranking baselines pass 0/12):
   and the last day's residual against the trend. One-day spikes are the
   dominant false-positive class: true breakouts never have a last-day
   residual above 0.5 log units, so such games are gated out.
+* Slopes from a few days of history are launch noise, not signal: every
+  slope signal is shrunk by the reliability (lived-1)/(lived+2), and
+  steadiness is the fit quality multiplied by that same reliability, so a
+  perfect-looking fit on 4 days of history counts for almost nothing while
+  an old game's fitted steadiness keeps its full weight. A slope
+  t-statistic (clipped at 10) is a separate feature, and the recent-7-day
+  slope is measured on nonzero days only (zero-padding was pure artifact
+  on 2-day launches).
 * Week type is read from the snapshot itself: the median log-slope of the
   established games (25,000+ visits) separates viral weeks (about +0.026)
   from quiet weeks (about -0.010) and no-breakout weeks (about -0.023).
   When the drift is below -0.017 and no candidate looks strong, the answer
-  is the empty list: on a no-breakout week any pick scores 0.
+  is the empty list: on a no-breakout week any pick scores 0. When the
+  drift is above +0.02 the week is viral by construction (11-18 breakouts),
+  so the answer is always the full 10 picks.
+* Growth is projected damped: the 30-day projection caps daily growth at
+  +0.10 and uses the reliability-shrunk slope, so a steep young slope
+  cannot project a breakout on its own.
 * Two logistic models (an ensemble, averaged) turn the features into a
   breakout probability per game. Both were fitted on the 12 practice
-  snapshots; they differ only in how the favorites rate and the session
-  length are capped (both saturate: favorites above ~0.10 and sessions
-  above ~25 minutes stop helping).
+  snapshots; they differ only in how the favorites rate is capped (0.10 /
+  0.13). Session length is capped at 25 minutes in both: an uncapped
+  49.8-minute session once ranked a dud first.
 * The list length adapts to the week: for each k = 0..10 the expected
   NDCG-like score is computed from the probabilities and the k with the
   highest expected score wins. Quiet weeks get 2-4 picks, viral weeks 10.
@@ -52,75 +65,21 @@ FEATURES = (
     "log_level", "slope_adj", "s_recent", "momd", "steady", "resid",
     "fav", "sess", "log_age", "spike_ratio", "rise_frac", "drift",
     "log_visits", "log_level_over_need", "log_lived", "eff_slope",
-    "eff_mom",
+    "eff_mom", "slope_t", "log_proj",
 )
 
 MODEL_A = {
-    "intercept": -4.92801651705222,
-    "mu": {"log_level": 4.719425091881915, "slope_adj": 0.017112169178498997,
-           "s_recent": 0.17914760628792875, "momd": 0.04609176755888292,
-           "steady": 0.41346343057994966, "resid": 0.0048518477947478485,
-           "fav": 0.05078885745851007, "sess": 1.3898709677419354,
-           "log_age": 3.5727746340272715, "spike_ratio": 0.014350349836923777,
-           "rise_frac": 0.4556823487146068, "drift": -0.001126530978232834,
-           "log_visits": 8.059431624644283,
-           "log_level_over_need": -3.353792175094851,
-           "log_lived": 2.35329440602309, "eff_slope": 0.007758523547669528,
-           "eff_mom": 0.027515635629431514},
-    "sd": {"log_level": 1.5262994796916851, "slope_adj": 0.09669093585524849,
-           "s_recent": 0.41473859260118584, "momd": 0.23714105553017703,
-           "steady": 0.3151561500538083, "resid": 0.40792111458470504,
-           "fav": 0.02564793954565196, "sess": 0.7748135707201971,
-           "log_age": 1.581743115502804, "spike_ratio": 0.29720530515913673,
-           "rise_frac": 0.1939149697231745, "drift": 0.018508904923713362,
-           "log_visits": 1.3163214084674824,
-           "log_level_over_need": 1.6069453509447515,
-           "log_lived": 0.6219803434936491, "eff_slope": 0.06383276315496014,
-           "eff_mom": 0.1451809642070433},
-    "w": {"log_level": 0.5263912174149079, "slope_adj": -0.3156729212071545,
-          "s_recent": -0.074141300800322, "momd": -0.10215220001093289,
-          "steady": 0.04007570626401871, "resid": 0.12797592326067633,
-          "fav": 0.4715317172642494, "sess": 0.21083560821480282,
-          "log_age": -0.17465626418855357, "spike_ratio": -0.33968098968110627,
-          "rise_frac": -0.02985395562218605, "drift": 0.5804980539703947,
-          "log_visits": 0.2811544816147817,
-          "log_level_over_need": 0.44603541682575754,
-          "log_lived": -0.33066177964747084, "eff_slope": 0.4864045098617866,
-          "eff_mom": 0.5816878234994258},
+    "intercept": -4.1096827289232785,
+    "mu": {"log_level": 4.719425091881909, "slope_adj": 0.013467679859664822, "s_recent": 0.012170678435809953, "momd": 0.04609176755888267, "steady": 0.3021376821363125, "resid": 0.004851847794747843, "fav": 0.05078885745850984, "sess": 1.3410580645161283, "log_age": 3.5727746340272803, "spike_ratio": 0.014350349836923765, "rise_frac": 0.47331562672691657, "drift": -0.0011265309782328185, "log_visits": 8.059431624644303, "log_level_over_need": -3.3537921750948545, "log_lived": 2.353294406023037, "eff_slope": 0.00505828169165217, "eff_mom": 0.022548097152825616, "slope_t": 3.2257550189231736, "log_proj": -3.0832320152523454},
+    "sd": {"log_level": 1.5262994796916847, "slope_adj": 0.061040696482052924, "s_recent": 0.11177132173238671, "momd": 0.23714105553017745, "steady": 0.2541021861612152, "resid": 0.4079211145847054, "fav": 0.025647939545651966, "sess": 0.6651694576430897, "log_age": 1.5817431155028097, "spike_ratio": 0.2972053051591369, "rise_frac": 0.11634014684601345, "drift": 0.018508904923713532, "log_visits": 1.3163214084674832, "log_level_over_need": 1.6069453509447515, "log_lived": 0.6219803434936496, "eff_slope": 0.033728880836939826, "eff_mom": 0.1151792367081322, "slope_t": 3.1842550855646574, "log_proj": 2.0107770033600367},
+    "w": {"log_level": 0.165679157918718, "slope_adj": 0.07121772970359758, "s_recent": 0.019406783493854066, "momd": 0.07548377826673705, "steady": 0.04675225738634483, "resid": -0.012365185961836968, "fav": 0.14331602439551033, "sess": 0.11095133823875539, "log_age": -0.10361079040425596, "spike_ratio": -0.10223791334199601, "rise_frac": 0.15258156180470248, "drift": 0.1615775574143887, "log_visits": 0.04257495980484684, "log_level_over_need": 0.1576640914447386, "log_lived": -0.10378853208923355, "eff_slope": 0.16366468907783693, "eff_mom": 0.1832819739304914, "slope_t": 0.0944599746499693, "log_proj": 0.16072059663316351},
 }
 
 MODEL_B = {
-    "intercept": -4.934163107321962,
-    "mu": {"log_level": 4.719425091881915, "slope_adj": 0.017112169178498997,
-           "s_recent": 0.17914760628792875, "momd": 0.04609176755888292,
-           "steady": 0.41346343057994966, "resid": 0.0048518477947478485,
-           "fav": 0.05202401144080779, "sess": 1.341058064516129,
-           "log_age": 3.5727746340272715, "spike_ratio": 0.014350349836923777,
-           "rise_frac": 0.4556823487146068, "drift": -0.001126530978232834,
-           "log_visits": 8.059431624644283,
-           "log_level_over_need": -3.353792175094851,
-           "log_lived": 2.35329440602309, "eff_slope": 0.007758523547669528,
-           "eff_mom": 0.027515635629431514},
-    "sd": {"log_level": 1.5262994796916851, "slope_adj": 0.09669093585524849,
-           "s_recent": 0.41473859260118584, "momd": 0.23714105553017703,
-           "steady": 0.3151561500538083, "resid": 0.40792111458470504,
-           "fav": 0.028412376857420492, "sess": 0.6651694576430882,
-           "log_age": 1.581743115502804, "spike_ratio": 0.29720530515913673,
-           "rise_frac": 0.1939149697231745, "drift": 0.018508904923713362,
-           "log_visits": 1.3163214084674824,
-           "log_level_over_need": 1.6069453509447515,
-           "log_lived": 0.6219803434936491, "eff_slope": 0.06383276315496014,
-           "eff_mom": 0.1451809642070433},
-    "w": {"log_level": 0.5277966279674547, "slope_adj": -0.3216364333889534,
-          "s_recent": -0.07034818463468606, "momd": -0.1050770040297291,
-          "steady": 0.04501288757110704, "resid": 0.136036162320207,
-          "fav": 0.3475380956354717, "sess": 0.3622043497514196,
-          "log_age": -0.17463691604403253, "spike_ratio": -0.3416466279685582,
-          "rise_frac": -0.03190835738733355, "drift": 0.5755135660439052,
-          "log_visits": 0.2804217007388151,
-          "log_level_over_need": 0.4469091345713837,
-          "log_lived": -0.3285412761089073, "eff_slope": 0.4936836291356714,
-          "eff_mom": 0.5877483575590638},
+    "intercept": -3.9471383565486677,
+    "mu": {"log_level": 4.719425091881909, "slope_adj": 0.013467679859664822, "s_recent": 0.012170678435809953, "momd": 0.04609176755888267, "steady": 0.3021376821363125, "resid": 0.004851847794747843, "fav": 0.052024011440807705, "sess": 1.3410580645161283, "log_age": 3.5727746340272803, "spike_ratio": 0.014350349836923765, "rise_frac": 0.47331562672691657, "drift": -0.0011265309782328185, "log_visits": 8.059431624644303, "log_level_over_need": -3.3537921750948545, "log_lived": 2.353294406023037, "eff_slope": 0.00505828169165217, "eff_mom": 0.022548097152825616, "slope_t": 3.2257550189231736, "log_proj": -3.0832320152523454},
+    "sd": {"log_level": 1.5262994796916847, "slope_adj": 0.061040696482052924, "s_recent": 0.11177132173238671, "momd": 0.23714105553017745, "steady": 0.2541021861612152, "resid": 0.4079211145847054, "fav": 0.02841237685742049, "sess": 0.6651694576430897, "log_age": 1.5817431155028097, "spike_ratio": 0.2972053051591369, "rise_frac": 0.11634014684601345, "drift": 0.018508904923713532, "log_visits": 1.3163214084674832, "log_level_over_need": 1.6069453509447515, "log_lived": 0.6219803434936496, "eff_slope": 0.033728880836939826, "eff_mom": 0.1151792367081322, "slope_t": 3.1842550855646574, "log_proj": 2.0107770033600367},
+    "w": {"log_level": 0.13091088047116525, "slope_adj": 0.07285172111702082, "s_recent": 0.028071507271489448, "momd": 0.07322242941965329, "steady": 0.05092584109807536, "resid": -0.010872484851025337, "fav": 0.10057276747697813, "sess": 0.08393021697781948, "log_age": -0.08057401805422956, "spike_ratio": -0.08041432812106479, "rise_frac": 0.129067611629595, "drift": 0.1250960557427819, "log_visits": 0.029975182361807032, "log_level_over_need": 0.12484979774913954, "log_lived": -0.07510948056575892, "eff_slope": 0.14324099731579737, "eff_mom": 0.16056778706078173, "slope_t": 0.08376935196169086, "log_proj": 0.13338985625121405},
 }
 
 # Gates learned from the practice data (hard zeros: no breakout ever had
@@ -132,6 +91,8 @@ MAX_RESID = 0.5
 # some candidate is very strong.
 DRIFT_EMPTY = -0.017
 DRIFT_ESCAPE_P = 0.5
+# Above this platform drift, a week is viral by construction: always 10 picks.
+DRIFT_VIRAL = 0.02
 
 # NDCG-style rank weights 1/log2(i+1) for ranks 1..10.
 W = [1.0 / math.log2(i + 2) for i in range(10)]
@@ -141,9 +102,11 @@ def _loglin(daily):
     """Log-linear fit of daily visits over the days since release.
 
     Returns (slope, r2, lived, level, resid_last, last3_despiked, mom,
-    spike_ratio). `level` is the fitted daily-visits value at the last day;
-    the despiked series caps each day at 2.5x its fitted value so a spike
-    cannot inflate the level or the momentum.
+    spike_ratio, slope_t). `level` is the fitted daily-visits value at the
+    last day; the despiked series caps each day at 2.5x its fitted value so
+    a spike cannot inflate the level or the momentum. `slope_t` is the
+    slope's t-statistic, clipped at 10: a steep slope from 4 days of
+    history has a wide standard error and a small t.
     """
     first = 0
     while first < len(daily) and daily[first] <= 0:
@@ -151,9 +114,9 @@ def _loglin(daily):
     seg = daily[first:]
     m = len(seg)
     if m == 0:
-        return 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 1.0
+        return 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0
     if m == 1:
-        return 0.0, 0.5, 1, float(seg[0]), 0.0, float(seg[0]), 0.0, 1.0
+        return 0.0, 0.5, 1, float(seg[0]), 0.0, float(seg[0]), 0.0, 1.0, 0.0
     xs = list(range(m))
     ys = [math.log(x + 1.0) for x in seg]
     xm = sum(xs) / m
@@ -183,7 +146,12 @@ def _loglin(daily):
     mom = math.log((last3d + 20.0) / (prev3d + 20.0))
     last3raw = sum(daily[-3:]) / 3.0
     spike_ratio = last3raw / max(level, 1.0)
-    return slope, r2, m, max(level, 0.0), resid_last, last3d, mom, spike_ratio
+    tstat = 0.0
+    if m > 2 and den > 0:
+        s2 = ss_res / (m - 2)
+        if s2 > 0:
+            tstat = min(abs(slope) / math.sqrt(s2 / den), 10.0)
+    return slope, r2, m, max(level, 0.0), resid_last, last3d, mom, spike_ratio, tstat
 
 
 def _slope_of(values):
@@ -213,7 +181,7 @@ def _features(game, drift):
     """Raw (unstandardised) features for one game."""
     daily = game.get("daily_visits") or []
     visits = game.get("visits") or 0
-    slope, r2, lived, level, resid, _last3d, mom, spike_ratio = _loglin(daily)
+    slope, r2, lived, level, resid, _last3d, mom, spike_ratio, slope_t = _loglin(daily)
     first = 0
     while first < len(daily) and daily[first] <= 0:
         first += 1
@@ -224,13 +192,34 @@ def _features(game, drift):
     sess_raw = game.get("avg_session_min") or 0.0
     age = max(game.get("days_since_release") or 1, 1)
     mom_c = min(max(mom, -0.2), 0.8)
-    steady = r2 if lived >= 4 else 0.5
-    slope_adj = slope - drift
+    # Reliability of a slope estimated from `lived` days of history:
+    # (lived-1)/(lived+2) is ~0.25 at 4 days, ~0.9 at 29 days.
+    rel = min(max((lived - 1) / (lived + 2), 0.0), 1.0)
+    # Multiplicative steadiness: a perfect-looking fit on 4 days of
+    # history is not evidence, so a young game's steadiness scales down
+    # toward 0 while an old game's keeps its fitted r2.
+    steady = r2 * rel
+    slope_adj = (slope - drift) * rel
+    # Recent-7-day slope on nonzero days only: zero-padding was pure
+    # artifact on 2-day launches.
+    nz = [x for x in daily[-7:] if x > 0]
+    s_recent = _slope_of(nz) * rel
+    # Rise fraction shrunk toward the neutral 0.5 by the same reliability.
+    rise_adj = 0.5 + (rise_frac - 0.5) * rel
+    # Damped 30-day projection: reliability-shrunk growth, capped at
+    # +0.10/day, as the log of the fraction of the remaining need to
+    # 100,000 visits that the projection would cover.
+    g = min(max(slope * rel, -0.05), 0.10)
+    if g != 0:
+        proj_add = level * sum(math.exp(g * d) for d in range(1, 31))
+    else:
+        proj_add = 30.0 * level
+    log_proj = math.log(max(proj_add, 1.0) / max(100000 - visits, 1))
     return {
         # shared by both ensemble members
         "log_level": math.log(min(level, 1500.0) + 1.0),
         "slope_adj": slope_adj,
-        "s_recent": _slope_of(daily[-7:]),
+        "s_recent": s_recent,
         "momd": mom_c,
         "steady": steady,
         "resid": resid,
@@ -238,7 +227,7 @@ def _features(game, drift):
         # spike_ratio can be 0 for a game with no visits in the last 3 days;
         # floor it so the log never raises.
         "spike_ratio": math.log(max(spike_ratio, 1e-9)),
-        "rise_frac": rise_frac,
+        "rise_frac": rise_adj,
         "drift": drift,
         "log_visits": math.log(max(visits, 1)),
         "log_level_over_need": math.log(
@@ -246,10 +235,13 @@ def _features(game, drift):
         "log_lived": math.log(max(lived, 1)),
         "eff_slope": slope_adj * steady,
         "eff_mom": mom_c * steady,
-        # model-specific caps (favorites rate and session length saturate)
+        "slope_t": slope_t,
+        "log_proj": log_proj,
+        # model-specific caps (favorites rate saturates; session length
+        # saturates at 25 minutes in BOTH members)
         "fav_a": min(fav_raw, 0.10),
         "fav_b": min(fav_raw, 0.13),
-        "sess_a": sess_raw / 10.0,
+        "sess_a": min(sess_raw, 25.0) / 10.0,
         "sess_b": min(sess_raw, 25.0) / 10.0,
         # gate values
         "level": level,
@@ -317,6 +309,9 @@ def rank_snapshot(snapshot):
     scored.sort(key=lambda item: (-item[0], item[1]))
     probs = [p for p, _ in scored]
     k = _choose_k(probs)
+    if drift > DRIFT_VIRAL:
+        # Viral week: 11-18 breakouts by construction, always 10 picks.
+        k = min(10, len(probs))
     if drift < DRIFT_EMPTY and (not probs or probs[0] < DRIFT_ESCAPE_P):
         k = 0
     return [gid for _, gid in scored[:k]]

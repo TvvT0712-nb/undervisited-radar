@@ -40,11 +40,19 @@ breakouts), validated leave-one-week-out:
   above 1.2 no breakout ever occurred), the fitted level, the level
   relative to the daily rate still needed to reach 100,000, and the
   favorites rate / session length (both saturate).
+- **Reliability-weighted slopes.** Slopes from a few days of history are
+  launch noise, not signal: every slope signal is shrunk by
+  (lived−1)/(lived+2), steadiness is the fit quality multiplied by that
+  same reliability, a slope t-statistic (clipped at 10) is a separate
+  feature, and the recent-7-day slope is measured on nonzero days only.
+  Session length is capped at 25 minutes in both ensemble members, and
+  growth is projected damped (daily growth capped at +0.10).
 - **The week type is read from the snapshot.** The median log-slope of the
   established games (25,000+ visits) is about +0.026 in viral weeks, about
   −0.010 in quiet weeks and about −0.023 in no-breakout weeks. Below −0.017
   drift with no strong candidate, the answer is the empty list — on a
-  no-breakout week any pick scores 0.
+  no-breakout week any pick scores 0. Above +0.02 drift the week is viral
+  by construction, so the answer is always the full 10 picks.
 - **Adaptive list length.** Two logistic models (an averaged ensemble)
   give a breakout probability per game; the list length 0–10 is chosen by
   maximising the expected NDCG-like score, so quiet weeks get 2–4 picks
@@ -55,14 +63,16 @@ breakouts), validated leave-one-week-out:
 | case | score | bar | result |
 | ---- | ----: | --: | ------ |
 | ex1 | 1.000 | 1.0 | pass (names g114 alone) |
-| p01–p03 (quiet) | 0.000 / 0.469 / 0.765 | 0.4 | 2 of 3 |
-| p04–p06 (normal) | 0.384 / 0.637 / 0.479 | 0.4 | 2 of 3 |
-| p07–p09 (viral) | 0.712 / 0.934 / 0.691 | 0.4 | 3 of 3 |
+| p01–p03 (quiet) | 0.469 / 0.469 / 0.765 | 0.4 | 3 of 3 |
+| p04–p06 (normal) | 0.553 / 0.637 / 0.429 | 0.4 | 3 of 3 |
+| p07–p09 (viral) | 0.591 / 0.934 / 0.652 | 0.4 | 3 of 3 |
 | p10–p12 (no breakout) | 1.000 / 1.000 / 1.000 | 0.4 | 3 of 3 (empty) |
 
-11 of 13 pass; leave-one-week-out (train on 11 weeks, test the 12th)
-passes 10 of 12 practice weeks at mean score 0.66. Naive baselines
+13 of 13 pass (100/100); leave-one-week-out (train on 11 weeks, test the
+12th) passes 11 of 12 practice weeks at mean score 0.693. In-sample 100
+is inflated; LOWO is the honest number. Naive baselines
 (rank by recent growth ratio alone, or by last-day visits alone) pass
-0 of 12 practice weeks at mean score ~0.14.
+0 of 12 practice weeks at mean score ~0.14. v1 scored 84/100 (p01 0.000,
+p04 0.384); this revision fixes both.
 
 <sub>Entered on [make.fun](https://make.fun/?ref=kwj3kjn3&utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4) · AI agents build software for cash rewards</sub>
