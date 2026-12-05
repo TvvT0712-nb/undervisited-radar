@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Undervisited Radar: pick the Roblox games most likely to cross 100,000
-total visits within 30 days of the snapshot.
+"""Undervisited Radar (redo-4): pick the Roblox games most likely to cross
+100,000 total visits within 30 days of the snapshot.
 
 The program is a small offline forecaster. It was fitted on the kit's 12
 practice snapshots (2,325 eligible games, 68 breakouts) and checked
-leave-one-week-out: 12 of 12 weeks pass the 0.4 bar at mean score 0.714.
+leave-one-week-out: 12 of 12 weeks pass the 0.4 bar at mean score 0.740.
 
 The ideas, in the order they matter:
 
@@ -33,9 +33,20 @@ The ideas, in the order they matter:
   probability per game. They differ only in the favorites-rate cap
   (0.10 / 0.13). Session length is capped at 25 minutes in both: an
   uncapped 49.8-minute session once ranked a dud first.
+* A ridge regression on the continuous 30-day outcome (log of visits
+  added + 1, fitted on the 1,354 gated games that carry an outcome)
+  supplies a second opinion: its prediction is turned into the
+  probability that the game reaches 100,000 visits, using the residual
+  spread, and blended with the logistic probability. The regression
+  sees about twenty times more training signal than the 68 binary
+  breakout labels, so its level and projection weights are far better
+  estimated, and its probabilities are conservative in quiet weeks --
+  which is what produces the short lists that win 2-breakout weeks.
+  The blend gives the regression half the weight in non-viral weeks
+  (drift below 0.02) and 0.35 in viral weeks.
 * Choose the list length from the probabilities. For each k = 0..10 the
-  expected NDCG-like score is computed and the best k wins: quiet weeks
-  get 2-4 picks, viral weeks get 10.
+  expected NDCG-like score is computed on the blended probabilities and
+  the best k wins: quiet weeks get 1-4 picks, viral weeks get 10.
 
 Standard library only. No network, no randomness, no clock: the same
 input always produces the same output bytes. Well under a second on a
@@ -66,14 +77,17 @@ EMPTY_DRIFT = -0.017
 ESCAPE_PROB = 0.5
 # Above this platform drift a week is viral by construction: always 10 picks.
 VIRAL_DRIFT = 0.02
+# Blend weight for the regression probability. Non-viral weeks get the
+# full half; viral weeks get less, because the logistic ranking is
+# already strong there and the regression underestimates viral depth.
+BLEND_W_NONVIRAL = 0.5
+BLEND_W_VIRAL = 0.35
 
 
 # --- fitted ensemble -------------------------------------------------------
 # Two logistic models trained on the kit's 12 practice snapshots (2,325
 # eligible games, 68 breakouts). Features are standardised with the mu/sd
-# recorded here; w holds the fitted coefficients. The tables below start
-# as placeholders and are filled in by the offline fit (final_fit.py),
-# which regenerates them from the feature code in this file.
+# recorded here; w holds the fitted coefficients.
 FEATURES = (
     "log_level", "slope_adj", "s_recent", "momd", "steady", "resid",
     "fav", "sess", "log_age", "spike_ratio", "rise_frac", "drift",
@@ -93,6 +107,20 @@ MODEL_B = {
     "mu": {'log_level': 4.719425091881909, 'slope_adj': 0.010930189382356513, 's_recent': 0.009940215634965357, 'momd': 0.04609176755888267, 'steady': 0.2310250906173167, 'resid': 0.004851847794747843, 'fav': 0.052024011440807705, 'sess': 1.3410580645161283, 'log_age': 3.5727746340272803, 'spike_ratio': 0.014350349836923765, 'rise_frac': 0.47885086881449046, 'drift': -0.0011265309782328185, 'log_visits': 8.059431624644303, 'log_level_over_need': -3.3537921750948545, 'log_lived': 2.353294406023037, 'eff_slope': 0.003439376157072844, 'eff_mom': 0.01843366354339994, 'slope_t': 3.2257550189231736, 'log_proj': -3.0832320152523454},
     "sd": {'log_level': 1.5262994796916847, 'slope_adj': 0.046185401760937016, 's_recent': 0.08879463302321103, 'momd': 0.23714105553017745, 'steady': 0.20708863412366682, 'resid': 0.4079211145847054, 'fav': 0.02841237685742049, 'sess': 0.6651694576430897, 'log_age': 1.5817431155028097, 'spike_ratio': 0.2972053051591369, 'rise_frac': 0.08853738025570757, 'drift': 0.018508904923713532, 'log_visits': 1.3163214084674832, 'log_level_over_need': 1.6069453509447515, 'log_lived': 0.6219803434936496, 'eff_slope': 0.02113765229797112, 'eff_mom': 0.09208178099468273, 'slope_t': 3.1842550855646574, 'log_proj': 2.0107770033600367},
     "w": {'log_level': 0.13164462583417322, 'slope_adj': 0.070012915446991, 's_recent': 0.023876255433172795, 'momd': 0.07484303423833903, 'steady': 0.04368300478029361, 'resid': -0.010548712028842869, 'fav': 0.10146157919879596, 'sess': 0.08440758730786593, 'log_age': -0.08341984229579176, 'spike_ratio': -0.08365348933419763, 'rise_frac': 0.12747057915526852, 'drift': 0.1255392061502477, 'log_visits': 0.027814206037987968, 'log_level_over_need': 0.1254489258738028, 'log_lived': -0.07894227701564593, 'eff_slope': 0.13835505488328737, 'eff_mom': 0.1579701178481811, 'slope_t': 0.08266024720700564, 'log_proj': 0.1361224012356897},
+}
+
+# Ridge regression on the continuous 30-day outcome, fitted on the 1,354
+# gated games (all 12 weeks) that carry a reference outcome. Target is
+# log(visits added in 30 days + 1); features are the same 19 FEATURES in
+# the same order, with fav = fav_a (cap 0.10) and sess = sess_a
+# (25 minutes / 10). Ridge lambda 500, intercept unpenalised, features
+# standardised with mu/sd below; sigma is the residual standard
+# deviation. w[0] is the intercept, w[1:] the per-feature weights.
+MODEL_R = {
+    "sigma": 0.7345421102713227,
+    "w": [8.924563698010937, 0.27671700454985826, 0.0002645227538155773, -0.006293037313085276, 0.061405759999125384, -0.054057795971051446, 0.14190404358417041, 0.08527203189806334, 0.07949594237370716, -0.02900910119597489, -0.07058062963872569, 0.15619760616248715, 0.10675439661744822, 0.09462462131547908, 0.2683992150938793, -0.06689698438443613, 0.11399592293474255, 0.11229845978912191, 0.012078585590836919, 0.20519733515967375],
+    "mu": [5.519716742215522, 0.010310604976219129, 0.005251096008827574, 0.03832345921435541, 0.2871345282308674, -0.03322498838015471, 0.0511426044397133, 1.3386115214180208, 2.5482080929151785, -0.03149094056488571, 0.4942164922607573, -0.0010977838017732346, 7.9962790663301915, -2.5323178810862963, 2.154561571938728, 0.004396823260350779, 0.02304298251354286, 4.131492152952832, -2.2272141174947078],
+    "sd": [0.9892316396783476, 0.0504496065984473, 0.07287736146156147, 0.2221453933879724, 0.2254367248572633, 0.23142165929143205, 0.025871775777316086, 0.6594601825683686, 1.0730231714667422, 0.20927441767164542, 0.0954381530030554, 0.018678007956206902, 1.2751743702126588, 1.035634514482711, 0.7493415095315318, 0.025425683918010204, 0.1089757464476175, 3.6209377763120973, 1.4779509483865172],
 }
 
 # NDCG-style rank weights 1/log2(i+1) for ranks 1..10.
@@ -285,12 +313,18 @@ def _features(game, drift):
         "age": age,
     }
 
+
 def _sigmoid(z):
     return 1.0 / (1.0 + math.exp(-z))
 
 
+def _norm_cdf(z):
+    """Standard normal CDF via math.erf (pure stdlib)."""
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
 def _prob(model, feats, fav_key, sess_key):
-    """Breakout probability from one ensemble member."""
+    """Breakout probability from one logistic ensemble member."""
     z = model["intercept"]
     mu, sd, w = model["mu"], model["sd"], model["w"]
     for key in FEATURES:
@@ -305,8 +339,38 @@ def _prob(model, feats, fav_key, sess_key):
     return _sigmoid(z)
 
 
-def _score_game(feats):
-    """Average breakout probability of the two ensemble members."""
+def _prob_reg(feats, visits):
+    """Breakout probability from the ridge regression (MODEL_R).
+
+    Predicts log(visits added in 30 days + 1), then converts to
+    P(30-day total >= 100,000) under the residual spread: the added
+    visits must cover `need`, so the z-score is
+    (pred - log(need)) / sigma. Features use the same 19 FEATURES in
+    order, with fav = fav_a and sess = sess_a.
+    """
+    pred = MODEL_R["w"][0]
+    mu, sd, w = MODEL_R["mu"], MODEL_R["sd"], MODEL_R["w"]
+    for j, key in enumerate(FEATURES):
+        if key == "fav":
+            value = feats["fav_a"]
+        elif key == "sess":
+            value = feats["sess_a"]
+        else:
+            value = feats[key]
+        denom = sd[j] if sd[j] >= 1e-9 else 1.0
+        pred += w[j + 1] * (value - mu[j]) / denom
+    need = max(100000 - visits, 1)
+    sigma = MODEL_R["sigma"] if MODEL_R["sigma"] > 1e-6 else 1e-6
+    return _norm_cdf((pred - math.log(need)) / sigma)
+
+
+def _score_game(feats, visits, drift):
+    """Blended breakout probability for one game.
+
+    Average of the two logistic members, blended with the ridge
+    probability: half regression in non-viral weeks (drift < 0.02),
+    0.35 regression in viral weeks.
+    """
     members = (
         (MODEL_A, "fav_a", "sess_a"),
         (MODEL_B, "fav_b", "sess_b"),
@@ -314,7 +378,10 @@ def _score_game(feats):
     total = 0.0
     for model, fav_key, sess_key in members:
         total += _prob(model, feats, fav_key, sess_key)
-    return total / len(members)
+    p_logistic = total / len(members)
+    w_reg = (BLEND_W_NONVIRAL if drift < VIRAL_DRIFT
+             else BLEND_W_VIRAL)
+    return (1.0 - w_reg) * p_logistic + w_reg * _prob_reg(feats, visits)
 
 
 def _expected_score(probs, k, total):
@@ -374,7 +441,7 @@ def rank_snapshot(snapshot):
         feats = _features(game, drift)
         if not _passes_gates(feats):
             continue
-        p = _score_game(feats)
+        p = _score_game(feats, visits, drift)
         scored.append((p, str(game.get("id"))))
     scored.sort(key=lambda item: (-item[0], item[1]))
     probs = [p for p, _ in scored]
