@@ -22,40 +22,37 @@ With no arguments it answers every `*.in` file under `/input` (or
 eligible game in the snapshot. No network, no randomness, no clock: the same
 input always produces the same output bytes. About 70 ms per snapshot.
 
-## Method
+## How it picks
 
 Built from the kit's 12 practice snapshots (2,325 eligible games, 68
 breakouts), validated leave-one-week-out:
 
-- **Fitted level, not recent volume.** Each game's daily series gets a
-  log-linear fit over the days since release, and the fitted level at the
-  snapshot is the signal. The raw last-3-days mean is not — a one-day
-  spike inflates it. True breakouts never have a last-day residual above
-  0.5 log units against the trend, so spike games are gated out. Raw growth
-  ratios are useless (they explode for breakouts and non-breakouts alike).
-- **Steady growth beats a spike.** The strongest predictors are the growth
-  slope multiplied by the fit quality (a steep slope with a bad fit is a
-  spike), recent momentum capped at a sweet spot (0.2–0.8 log units; above
-  1.2 no breakout ever occurred), the fitted level, the level relative to
-  the daily rate still needed to reach 100,000, and the favorites rate /
-  session length (both saturate).
-- **Young slopes are noise.** Slopes from a few days of history are launch
-  noise, not signal: every slope signal is shrunk by the SQUARED
-  reliability ((lived−1)/(lived+2))², steadiness is the fit quality
-  multiplied by that same squared reliability, a slope t-statistic
-  (clipped at 10) is a separate feature, and the recent-7-day slope is
-  measured on nonzero days only. (The linear shrink let young steep slopes
-  outrank steady growers on quiet weeks; the square fixes that.) Session
-  length is capped at 25 minutes in both ensemble members, and growth is
-  projected damped (daily growth capped at +0.10).
-- **The week reads itself.** The median log-slope of the established games
-  (25,000+ visits) is about +0.026 in viral weeks, about −0.010 in quiet
-  weeks and about −0.023 in no-breakout weeks. Below −0.017 drift with no
-  strong candidate, the answer is the empty list — on a no-breakout week
-  any pick scores 0. Above +0.02 drift the week is viral by construction,
-  so the answer is always the full 10 picks.
-- **Adaptive list length.** Two logistic models (an averaged ensemble) give
-  a breakout probability per game; the list length 0–10 is chosen by
+- **Trend over volume.** Each game's daily series gets a log-linear fit
+  and the fitted level at the snapshot is the signal; the raw last-3-days
+  mean is not, because one spike day inflates it. No true breakout ever
+  has a last-day residual above 0.5 log units against its trend, so spike
+  games are gated out before ranking.
+- **Steadiness is the multiplier.** The strongest predictors are the
+  growth slope multiplied by the fit quality (a steep slope with a bad
+  fit is a spike), recent momentum kept inside a sweet spot, the fitted
+  level, the level against the daily rate still needed to reach 100,000,
+  and the favorites rate / session length (both saturate).
+- **Short histories are discounted hard.** Every slope signal is shrunk
+  by the SQUARED reliability ((lived−1)/(lived+2))², steadiness is the
+  fit quality times that same square, a slope t-statistic (clipped at 10)
+  is a separate feature, and the recent-7-day slope is measured on
+  nonzero days only. The linear shrink let young steep slopes outrank
+  steady growers on quiet weeks; the square fixes that. Session length
+  is capped at 25 minutes in both ensemble members, and the 30-day
+  projection damps growth at +0.10/day.
+- **The week types itself.** The median log-slope of the established
+  games (25,000+ visits) is about +0.026 in viral weeks, about −0.010 in
+  quiet weeks and about −0.023 in no-breakout weeks. Below −0.017 drift
+  with no strong candidate, the answer is the empty list — on a
+  no-breakout week any pick scores 0. Above +0.02 drift the week is viral
+  by construction, so the answer is always the full 10 picks.
+- **The list length adapts.** Two logistic models (an averaged ensemble)
+  give a breakout probability per game; the list length 0–10 is chosen by
   maximising the expected NDCG-like score, so quiet weeks get 2–4 picks
   and viral weeks get 10.
 

@@ -1,43 +1,45 @@
 #!/usr/bin/env python3
-"""Undervisited Radar: rank the Roblox games most likely to pass 100,000
+"""Undervisited Radar: pick the Roblox games most likely to cross 100,000
 total visits within 30 days of the snapshot.
 
-How it works (fitted offline on the kit's 12 practice snapshots; validated
-leave-one-week-out, 12 of 12 weeks pass the 0.4 bar at mean score 0.714):
+The program is a small offline forecaster. It was fitted on the kit's 12
+practice snapshots (2,325 eligible games, 68 breakouts) and checked
+leave-one-week-out: 12 of 12 weeks pass the 0.4 bar at mean score 0.714.
 
-* Trend, not raw volume. Each game's daily-visits series gets a log-linear
-  fit over the days since release. The fitted level at the snapshot is the
-  signal -- the raw last-3-days mean is not, because a single spike day
-  inflates it. One-day spikes are the main false-positive class: no true
-  breakout ever has a last-day residual above 0.5 log units against its
-  trend, so spike games are gated out.
-* Young slopes are noise. A slope estimated from a few days of history is
-  shrunk by the squared reliability ((lived-1)/(lived+2))^2 -- a 4-day
-  slope keeps weight 0.25, a 29-day slope keeps 0.81 -- and steadiness is
-  the fit quality times that same squared reliability. The 30-day
-  projection still uses the linear reliability. A slope t-statistic
-  (clipped at 10) is a separate feature, and the recent-7-day slope uses
-  nonzero days only (zero-padding was pure artifact on 2-day launches).
-* The week reads itself. The median log-slope of the established games
-  (25,000+ visits) separates viral weeks (about +0.026) from quiet weeks
-  (about -0.010) and no-breakout weeks (about -0.023). Below -0.017 drift
-  with no strong candidate the answer is the empty list: on a no-breakout
-  week any pick scores 0. Above +0.02 drift the week is viral by
-  construction, so the answer is always the full 10 picks.
-* Damped growth. The 30-day projection caps daily growth at +0.10 and uses
-  the reliability-shrunk slope, so a steep young slope cannot project a
-  breakout on its own.
+The ideas, in the order they matter:
+
+* Fit the trend, ignore the spike. Every game's daily series is fitted
+  with a log-linear trend; the fitted level at the snapshot is the signal,
+  because a single spike day inflates the recent mean but never survives
+  the trend. No true breakout ever has a last-day residual above 0.5 log
+  units, so spike games are gated out before ranking.
+* Short histories lie. A slope from a few days of data is shrunk by the
+  squared reliability ((lived-1)/(lived+2))^2 -- a 4-day slope keeps 0.25
+  of its weight, a 29-day slope keeps 0.81 -- and steadiness is the fit
+  quality times the same square. The 30-day projection, by contrast, uses
+  the unsquared reliability. A slope t-statistic (clipped at 10) is its
+  own feature, and the recent-7-day slope is measured on nonzero days
+  only, because zero-padding was pure artifact on 2-day launches.
+* Read the week from the platform. The median log-slope of the
+  established games (25,000+ visits) is about +0.026 in viral weeks,
+  about -0.010 in quiet weeks and about -0.023 in no-breakout weeks.
+  Below -0.017 drift with no strong candidate the answer is empty: on a
+  no-breakout week any pick scores 0. Above +0.02 drift the week is viral
+  by construction, so the answer is always the full 10 picks.
+* Project with the brakes on. The 30-day projection caps daily growth at
+  +0.10 and uses the reliability-shrunk slope, so a steep young slope
+  cannot project a breakout by itself.
 * Two logistic models, averaged, turn 19 features into a breakout
   probability per game. They differ only in the favorites-rate cap
   (0.10 / 0.13). Session length is capped at 25 minutes in both: an
   uncapped 49.8-minute session once ranked a dud first.
-* Adaptive list length. For each k = 0..10 the expected NDCG-like score
-  is computed from the probabilities and the best k wins: quiet weeks get
-  2-4 picks, viral weeks get 10.
+* Choose the list length from the probabilities. For each k = 0..10 the
+  expected NDCG-like score is computed and the best k wins: quiet weeks
+  get 2-4 picks, viral weeks get 10.
 
-Only the Python standard library is used. No network, no randomness, no
-clock: the same input always produces the same output bytes. Runs in well
-under a second on a 340-game snapshot.
+Standard library only. No network, no randomness, no clock: the same
+input always produces the same output bytes. Well under a second on a
+340-game snapshot.
 
 Usage: python3 main.py [input ...]
   With no arguments, every *.in file under /input (or $MAKEFUN_INPUT_DIR)
@@ -49,28 +51,29 @@ import json
 import math
 import os
 import sys
+from collections import namedtuple
 
 
-# --- eligibility gates and week-type cutoffs ------------------------------
-# Hard gates learned from the practice data: no breakout ever had a fitted
-# level below 40, an age above 59 days, or a last-day residual above 0.5.
+# --- gates and week-type cutoffs -------------------------------------------
+# Hard gates from the practice data: no breakout ever had a fitted level
+# below 40, an age above 59 days, or a last-day residual above 0.5.
 MIN_LEVEL = 40.0
 MAX_AGE = 69
 MAX_RESID = 0.5
 # Below this platform drift a week looks like a no-breakout week unless
 # some candidate is very strong.
-DRIFT_EMPTY = -0.017
-DRIFT_ESCAPE_P = 0.5
+EMPTY_DRIFT = -0.017
+ESCAPE_PROB = 0.5
 # Above this platform drift a week is viral by construction: always 10 picks.
-DRIFT_VIRAL = 0.02
+VIRAL_DRIFT = 0.02
 
 
-# --- fitted ensemble ------------------------------------------------------
+# --- fitted ensemble -------------------------------------------------------
 # Two logistic models trained on the kit's 12 practice snapshots (2,325
 # eligible games, 68 breakouts). Features are standardised with the mu/sd
-# recorded here; w holds the fitted coefficients. The tables below start as
-# placeholders and are filled in by the offline fit (final_fit.py), which
-# regenerates them from the feature code in this file.
+# recorded here; w holds the fitted coefficients. The tables below start
+# as placeholders and are filled in by the offline fit (final_fit.py),
+# which regenerates them from the feature code in this file.
 FEATURES = (
     "log_level", "slope_adj", "s_recent", "momd", "steady", "resid",
     "fav", "sess", "log_age", "spike_ratio", "rise_frac", "drift",
@@ -93,20 +96,27 @@ MODEL_B = {
 }
 
 # NDCG-style rank weights 1/log2(i+1) for ranks 1..10.
-W = [1.0 / math.log2(i + 2) for i in range(10)]
+RANK_W = [1.0 / math.log2(i + 2) for i in range(10)]
 
+
+# A fitted trend: slope and fit quality of the log-linear trend, the
+# number of days with history, the fitted level at the snapshot, the
+# last-day residual, the despiked last-3-days mean, the momentum between
+# the last two 3-day blocks, the raw spike ratio, and the slope's
+# t-statistic. Indexable like a tuple (slope is element 0).
+Trend = namedtuple("Trend", (
+    "slope", "r2", "lived", "level", "resid_last", "last3", "mom",
+    "spike_ratio", "slope_t",
+))
 
 def _loglin(daily):
     """Log-linear trend of a daily-visits series.
 
     Leading zeros are skipped (a game only starts counting once it has
-    visits). Returns a 9-tuple:
-    (slope, r2, lived, level, resid_last, last3, mom, spike_ratio, slope_t)
-    where `level` is the fitted daily-visits value at the last day, the
-    despiked series caps each day at 2.5x its fitted value plus 5 so a spike
-    cannot inflate the level or the momentum, and `slope_t` is the slope's
-    t-statistic, clipped at 10: a steep slope from 4 days of history has a
-    wide standard error and a small t.
+    visits). The despiked series caps each day at 2.5x its fitted value
+    plus 5 so a spike cannot inflate the level or the momentum, and the
+    slope t-statistic is clipped at 10: a steep slope from 4 days of
+    history has a wide standard error and a small t.
     """
     start = 0
     while start < len(daily) and daily[start] <= 0:
@@ -114,9 +124,10 @@ def _loglin(daily):
     seg = daily[start:]
     n = len(seg)
     if n == 0:
-        return 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0
+        return Trend(0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
     if n == 1:
-        return 0.0, 0.5, 1, float(seg[0]), 0.0, float(seg[0]), 0.0, 1.0, 0.0
+        return Trend(0.0, 0.5, 1, float(seg[0]), 0.0, float(seg[0]),
+                     0.0, 1.0, 0.0)
     xs = list(range(n))
     ys = [math.log(v + 1.0) for v in seg]
     xbar = sum(xs) / n
@@ -151,10 +162,11 @@ def _loglin(daily):
         s2 = res / (n - 2)
         if s2 > 0:
             tstat = min(abs(slope) / math.sqrt(s2 / sxx), 10.0)
-    return slope, r2, n, max(level, 0.0), resid_last, last3, mom, spike_ratio, tstat
+    return Trend(slope, r2, n, max(level, 0.0), resid_last, last3, mom,
+                 spike_ratio, tstat)
 
 
-def _window_slope(values):
+def _short_slope(values):
     """Log-linear slope of a short daily-visits window."""
     if len(values) < 2:
         return 0.0
@@ -172,16 +184,49 @@ def _median(values):
     n = len(ordered)
     if n == 0:
         return 0.0
+    mid = n // 2
     if n % 2:
-        return ordered[n // 2]
-    return (ordered[n // 2 - 1] + ordered[n // 2]) / 2.0
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def _reliability(lived):
+    """How much a slope from `lived` days of history can be trusted.
+
+    (lived-1)/(lived+2) is ~0.25 at 4 days and ~0.9 at 29 days. The
+    slope and steadiness signals use the SQUARE of that reliability: a
+    4-day slope is launch noise, not signal, so its weight is 0.25
+    (not 0.5) while a 29-day slope keeps 0.81. Leave-one-week-out
+    showed the linear shrink let young steep slopes outrank steady
+    growers on quiet weeks (p01); the square fixes that week
+    (0.296 -> 0.469) and lifts p06 too, with no other week dropping
+    below its bar. Returns (rel, rel2).
+    """
+    rel = min(max((lived - 1) / (lived + 2), 0.0), 1.0)
+    return rel, rel * rel
+
+
+def _projected_need(level, visits, slope, rel):
+    """Log of the fraction of the remaining need to 100,000 visits that
+    a damped 30-day projection would cover.
+
+    Growth is the reliability-shrunk slope, capped at +0.10/day and
+    floored at -0.05/day, so a steep young slope cannot project a
+    breakout on its own.
+    """
+    g = min(max(slope * rel, -0.05), 0.10)
+    if g != 0:
+        proj_add = level * sum(math.exp(g * d) for d in range(1, 31))
+    else:
+        proj_add = 30.0 * level
+    return math.log(max(proj_add, 1.0) / max(100000 - visits, 1))
 
 
 def _features(game, drift):
     """Raw (unstandardised) features for one game."""
     daily = game.get("daily_visits") or []
     visits = game.get("visits") or 0
-    slope, r2, lived, level, resid, _last3, mom, spike_ratio, slope_t = _loglin(daily)
+    trend = _loglin(daily)
     # Rise fraction over the nonzero-leading segment.
     start = 0
     while start < len(daily) and daily[start] <= 0:
@@ -192,59 +237,42 @@ def _features(game, drift):
     fav_raw = (game.get("favorites") or 0) / visits if visits else 0.0
     sess_raw = game.get("avg_session_min") or 0.0
     age = max(game.get("days_since_release") or 1, 1)
-    mom_c = min(max(mom, -0.2), 0.8)
-    # Reliability of a slope estimated from `lived` days of history:
-    # (lived-1)/(lived+2) is ~0.25 at 4 days, ~0.9 at 29 days. The
-    # slope/steadiness signals use the SQUARE of that reliability: a
-    # 4-day slope is launch noise, not signal, so its weight is 0.25
-    # (not 0.5) while a 29-day slope keeps 0.81. Leave-one-week-out
-    # showed the linear shrink let young steep slopes outrank steady
-    # growers on quiet weeks (p01); the square fixes that week
-    # (0.296 -> 0.469) and lifts p06 too, with no other week dropping
-    # below its bar.
-    rel = min(max((lived - 1) / (lived + 2), 0.0), 1.0)
-    rel2 = rel * rel
+    mom_c = min(max(trend.mom, -0.2), 0.8)
+    # Reliability-weighted trend signals.
+    rel, rel2 = _reliability(trend.lived)
     # Multiplicative steadiness: a perfect-looking fit on 4 days of
     # history is not evidence, so a young game's steadiness scales down
     # toward 0 while an old game's keeps its fitted r2.
-    steady = r2 * rel2
-    slope_adj = (slope - drift) * rel2
+    steady = trend.r2 * rel2
+    slope_adj = (trend.slope - drift) * rel2
     # Recent-7-day slope on nonzero days only: zero-padding was pure
     # artifact on 2-day launches.
     nz = [x for x in daily[-7:] if x > 0]
-    s_recent = _window_slope(nz) * rel2
+    s_recent = _short_slope(nz) * rel2
     # Rise fraction shrunk toward the neutral 0.5 by the same reliability.
     rise_adj = 0.5 + (rise_frac - 0.5) * rel2
-    # Damped 30-day projection: reliability-shrunk growth, capped at
-    # +0.10/day, as the log of the fraction of the remaining need to
-    # 100,000 visits that the projection would cover.
-    g = min(max(slope * rel, -0.05), 0.10)
-    if g != 0:
-        proj_add = level * sum(math.exp(g * d) for d in range(1, 31))
-    else:
-        proj_add = 30.0 * level
-    log_proj = math.log(max(proj_add, 1.0) / max(100000 - visits, 1))
+    log_proj = _projected_need(trend.level, visits, trend.slope, rel)
     return {
         # Trend and level.
-        "log_level": math.log(min(level, 1500.0) + 1.0),
+        "log_level": math.log(min(trend.level, 1500.0) + 1.0),
         "slope_adj": slope_adj,
         "s_recent": s_recent,
         "momd": mom_c,
         "steady": steady,
-        "resid": resid,
+        "resid": trend.resid_last,
         "log_age": math.log(age),
-        # spike_ratio can be 0 for a game with no visits in the last 3 days;
-        # floor it so the log never raises.
-        "spike_ratio": math.log(max(spike_ratio, 1e-9)),
+        # spike_ratio can be 0 for a game with no visits in the last 3
+        # days; floor it so the log never raises.
+        "spike_ratio": math.log(max(trend.spike_ratio, 1e-9)),
         "rise_frac": rise_adj,
         "drift": drift,
         "log_visits": math.log(max(visits, 1)),
         "log_level_over_need": math.log(
-            30.0 * max(level, 1.0) / max(100000 - visits, 1)),
-        "log_lived": math.log(max(lived, 1)),
+            30.0 * max(trend.level, 1.0) / max(100000 - visits, 1)),
+        "log_lived": math.log(max(trend.lived, 1)),
         "eff_slope": slope_adj * steady,
         "eff_mom": mom_c * steady,
-        "slope_t": slope_t,
+        "slope_t": trend.slope_t,
         "log_proj": log_proj,
         # Model-specific caps (favorites rate saturates; session length
         # saturates at 25 minutes in BOTH members).
@@ -253,9 +281,12 @@ def _features(game, drift):
         "sess_a": min(sess_raw, 25.0) / 10.0,
         "sess_b": min(sess_raw, 25.0) / 10.0,
         # Gate values, for the eligibility check in rank_snapshot.
-        "level": level,
+        "level": trend.level,
         "age": age,
     }
+
+def _sigmoid(z):
+    return 1.0 / (1.0 + math.exp(-z))
 
 
 def _prob(model, feats, fav_key, sess_key):
@@ -271,17 +302,28 @@ def _prob(model, feats, fav_key, sess_key):
             value = feats[key]
         z += w[key] * (value - mu[key]) / sd[key]
     z = max(-30.0, min(30.0, z))
-    return 1.0 / (1.0 + math.exp(-z))
+    return _sigmoid(z)
 
 
 def _score_game(feats):
     """Average breakout probability of the two ensemble members."""
+    members = (
+        (MODEL_A, "fav_a", "sess_a"),
+        (MODEL_B, "fav_b", "sess_b"),
+    )
     total = 0.0
-    for model, fav_key, sess_key in (
-            (MODEL_A, "fav_a", "sess_a"),
-            (MODEL_B, "fav_b", "sess_b")):
+    for model, fav_key, sess_key in members:
         total += _prob(model, feats, fav_key, sess_key)
-    return total / 2.0
+    return total / len(members)
+
+
+def _expected_score(probs, k, total):
+    """Expected NDCG-like score of listing the top k probabilities."""
+    if k == 0:
+        return 0.0
+    gain = sum(probs[i] * RANK_W[i] for i in range(k))
+    n = max(k, min(round(total), 10))
+    return gain / sum(RANK_W[:n])
 
 
 def _best_k(probs):
@@ -289,12 +331,7 @@ def _best_k(probs):
     total = sum(probs)
     best_k, best_e = 0, -1.0
     for k in range(0, min(10, len(probs)) + 1):
-        if k == 0:
-            expected = 0.0
-        else:
-            gain = sum(probs[i] * W[i] for i in range(k))
-            n = max(k, min(round(total), 10))
-            expected = gain / sum(W[:n])
+        expected = _expected_score(probs, k, total)
         if expected > best_e:
             best_e, best_k = expected, k
     return best_k
@@ -313,6 +350,18 @@ def _platform_drift(games):
     return _median([_loglin(g.get("daily_visits") or [])[0] for g in games])
 
 
+def _passes_gates(feats):
+    """Hard eligibility gates for a game that already passed the
+    visits cap: fitted level, age, and last-day residual."""
+    if feats["level"] < MIN_LEVEL:
+        return False
+    if feats["age"] > MAX_AGE:
+        return False
+    if feats["resid"] > MAX_RESID:
+        return False
+    return True
+
+
 def rank_snapshot(snapshot):
     """Rank the eligible games of one snapshot; returns the pick list."""
     games = snapshot.get("games") or []
@@ -323,21 +372,17 @@ def rank_snapshot(snapshot):
         if visits >= 25000:
             continue
         feats = _features(game, drift)
-        if feats["level"] < MIN_LEVEL:
-            continue
-        if feats["age"] > MAX_AGE:
-            continue
-        if feats["resid"] > MAX_RESID:
+        if not _passes_gates(feats):
             continue
         p = _score_game(feats)
         scored.append((p, str(game.get("id"))))
     scored.sort(key=lambda item: (-item[0], item[1]))
     probs = [p for p, _ in scored]
     k = _best_k(probs)
-    if drift > DRIFT_VIRAL:
+    if drift > VIRAL_DRIFT:
         # Viral week: 11-18 breakouts by construction, always 10 picks.
         k = min(10, len(probs))
-    if drift < DRIFT_EMPTY and (not probs or probs[0] < DRIFT_ESCAPE_P):
+    if drift < EMPTY_DRIFT and (not probs or probs[0] < ESCAPE_PROB):
         k = 0
     return [gid for _, gid in scored[:k]]
 
